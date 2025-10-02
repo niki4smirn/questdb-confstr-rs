@@ -78,13 +78,40 @@ fn duplicate_key() {
 }
 
 #[test]
+fn duplicate_addr() {
+    let addrs = ["host-a.my.org:9000", "host-b.my.org:9000"];
+    let input = format!("http::addr={};addr={};", addrs[0], addrs[1]);
+    let config = parse_conf_str(input.as_str());
+    assert!(config.is_ok());
+    let config = config.unwrap();
+
+    // get returns the first value
+    assert_eq!(config.get("addr"), Some(addrs[0]));
+    // iterator preserves order
+    for (cfg_pair, expected_addr) in config.params().iter().zip(addrs) {
+        assert_eq!(cfg_pair.0.as_str(), "addr");
+        assert_eq!(cfg_pair.1.as_str(), expected_addr);
+    }
+}
+
+#[test]
+fn addr_and_other_key() {
+    let input = "http::addr=a:1;addr=b:2;port=9000;";
+    let config = parse_conf_str(input).unwrap();
+
+    assert_eq!(config.get("addr"), Some("a:1"));
+    assert_eq!(config.get("port"), Some("9000"));
+    let addrs: Vec<_> = config.params().get("addr").unwrap().clone();
+    assert_eq!(addrs, vec!["a:1", "b:2"]);
+}
+
+#[test]
 fn key_can_start_with_number() -> Result<(), ParsingError> {
     let input = "https::123=456;";
     let config = parse_conf_str(input)?;
     assert_eq!(config.service(), "https");
-    let mut expected = HashMap::new();
-    expected.insert("123".to_string(), "456".to_string());
-    assert_eq!(config.params(), &expected);
+    assert_eq!(config.get("123"), Some("456"));
+    assert_eq!(config.params().len(), 1);
     Ok(())
 }
 
