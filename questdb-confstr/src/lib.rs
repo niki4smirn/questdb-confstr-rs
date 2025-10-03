@@ -25,9 +25,10 @@
 #![doc = include_str!("../README.md")]
 
 use crate::peekable2::{Peekable2, Peekable2Ext};
-use std::collections::HashMap;
+use std::collections::{hash_map, HashMap};
 use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
+use std::ops::{Deref, DerefMut};
 use std::str::CharIndices;
 
 mod peekable2;
@@ -38,13 +39,77 @@ pub type Key = String;
 /// Parameter values are strings.
 pub type Value = String;
 
-/// Parameters are stored in a `Vec` of `(Key, Value)` pairs.
 /// Keys are always lowercase.
-pub type Params = HashMap<Key, Value>;
+pub struct Params(HashMap<Key, Vec<Value>>);
+
+pub struct ParamsIter<'a> {
+    outer: hash_map::Iter<'a, Key, Vec<Value>>,
+    inner: Option<(&'a Key, std::slice::Iter<'a, Value>)>,
+}
+
+impl<'a> ParamsIter<'a> {
+    fn new(map: &'a HashMap<Key, Vec<Value>>) -> Self {
+        Self {
+            outer: map.iter(),
+            inner: None,
+        }
+    }
+}
+
+impl<'a> Iterator for ParamsIter<'a> {
+    type Item = (&'a Key, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some((k, ref mut inner_iter)) = self.inner {
+                if let Some(v) = inner_iter.next() {
+                    return Some((k, v));
+                }
+            }
+            match self.outer.next() {
+                Some((k, vec)) => {
+                    self.inner = Some((k, vec.iter()));
+                }
+                None => return None,
+            }
+        }
+    }
+}
+
+impl Params {
+    pub fn new() -> Self {
+        Params(HashMap::new())
+    }
+
+    pub fn iter(&self) -> ParamsIter<'_> {
+        ParamsIter::new(&self.0)
+    }
+
+    /// Get the first value for a key.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get(key)?.first()
+    }
+
+    pub fn get_all(&self, key: &str) -> Option<&[Value]> {
+        self.0.get(key).map(|vec| vec.as_slice())
+    }
+}
+
+impl Deref for Params {
+    type Target = HashMap<Key, Vec<Value>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for Params {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 /// Parsed configuration string.
-///
-/// The parameters are stored in a `Vec` of `(Key, Value)` pairs.
 pub struct ConfStr {
     service: String,
     params: Params,
@@ -75,8 +140,17 @@ impl ConfStr {
 
     /// Get a parameter.
     /// Key should always be specified as lowercase.
+    ///
+    /// In case of multiple addr values the first one is returned
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.params.get(key).map(|s| s.as_str())
+        self.params.get(key).map(|v| v.as_str())
+    }
+
+    /// Get all values for a key.
+    /// Values are guaranteed to preserve config order
+    /// Key should always be specified as lowercase.
+    pub fn get_all(&self, key: &str) -> Option<&[Value]> {
+        self.params.get_all(key)
     }
 }
 
@@ -251,7 +325,8 @@ fn parse_params(
         *next_pos = *p;
         let key_pos = *next_pos;
         let key = parse_ident(iter, next_pos)?;
-        if params.contains_key(&key) {
+        // support duplicate addr for multi-endpoint feature
+        if key != "addr" && params.contains_key(&key) {
             return Err(parse_err(ErrorKind::DuplicateKey(key.clone()), key_pos));
         }
         match iter.next() {
@@ -261,7 +336,7 @@ fn parse_params(
         }
         let value = parse_value(iter, next_pos)?;
         iter.next(); // skip ';', if present.
-        params.insert(key, value);
+        params.entry(key).or_insert_with(Vec::new).push(value);
     }
     Ok(params)
 }

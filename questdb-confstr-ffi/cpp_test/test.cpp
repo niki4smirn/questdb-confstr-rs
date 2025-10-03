@@ -22,7 +22,6 @@
  *
  ******************************************************************************/
 
-#include <iostream>
 #include <unordered_map>
 
 #include <questdb/conf_str.hpp>
@@ -70,3 +69,14 @@ TEST_CASE("iter params") {
     CHECK(params["port"] == "9000");
 }
 
+TEST_CASE("iter addrs") {
+    const auto c1 = conf_str::parse("http::addr=host-a.my.org:9000;addr=host-b.my.org:9000;");
+    using ParamsPair = std::pair<std::string_view, std::string_view>;
+    std::vector<ParamsPair> params;
+    for (auto it = c1.begin(); it != c1.end(); ++it) {
+        params.emplace_back(it.key(), it.value());
+    }
+    CHECK(params.size() == 2);
+    CHECK(params[0] == ParamsPair{"addr", "host-a.my.org:9000"});
+    CHECK(params[1] == ParamsPair{"addr", "host-b.my.org:9000"});
+}
